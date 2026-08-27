@@ -1,0 +1,69 @@
+name: PHP Coding Standards
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  phpcs:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+
+    # This module targets Drupal 8 (info.yml: core: '8.x') and PHP ^5.3.3 ||
+    # ^7.0 — it predates core_version_requirement and cannot be composer-
+    # installed against any currently supported Drupal core branch (10.x/11.x
+    # require PHP 8.1+, which conflicts directly with this module's own PHP
+    # constraint). There is no realistic way to bootstrap a real Drupal site
+    # and run PHPUnit/PHPStan-Drupal against current core here, so this
+    # workflow only lints the module's own code for Drupal coding standards
+    # violations. It does not verify runtime compatibility with any Drupal
+    # core version.
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer
+
+      - name: Install PHPCS and Drupal coding standards
+        run: |
+          composer config --no-plugins allow-plugins.dealerdirect/phpcodesniffer-composer-installer true
+          composer require --dev "squizlabs/php_codesniffer:^3" "drupal/coder:^8.3" --no-interaction --no-progress
+
+      - name: Run PHPCS (Drupal standard)
+        id: phpcs-drupal
+        continue-on-error: true
+        run: |
+          vendor/bin/phpcs --standard=Drupal \
+            --extensions=php,module,inc,install,test,profile,theme,css,info,txt \
+            --ignore=vendor \
+            --exclude=Drupal.InfoFiles.AutoAddedKeys \
+            .
+
+      - name: Run PHPCS (DrupalPractice standard)
+        id: phpcs-drupalpractice
+        continue-on-error: true
+        run: |
+          vendor/bin/phpcs --standard=DrupalPractice \
+            --extensions=php,module,inc,install,test,profile,theme,css,info,txt \
+            --ignore=vendor \
+            --exclude=Drupal.InfoFiles.AutoAddedKeys \
+            .
+
+      - name: Add check results to job summary
+        if: ${{ always() }}
+        run: |
+          echo "## Check Results" >> $GITHUB_STEP_SUMMARY
+          echo "- PHPCS (Drupal): ${{ steps.phpcs-drupal.outcome }}" >> $GITHUB_STEP_SUMMARY
+          echo "- PHPCS (DrupalPractice): ${{ steps.phpcs-drupalpractice.outcome }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Coding-standards lint only. This module's stated core compatibility (Drupal 8, PHP ^5.3.3||^7.0) cannot be exercised against any currently supported Drupal core branch, so no PHPUnit/PHPStan-Drupal/functional test coverage runs here." >> $GITHUB_STEP_SUMMARY
